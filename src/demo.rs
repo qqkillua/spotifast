@@ -10014,6 +10014,33 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The rows on screen are kept between frames; one fewer liked file must
+    /// not leave the page reading past the end of its list.
+    #[test]
+    fn unliking_a_local_file_keeps_liked_songs_on_screen() {
+        const FILE: &str = "spotify:local:Artist:Album:Only+here:200";
+        let (ctx, mut app) = accessible_app("unlike-local");
+        let shown = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes.iter().any(|(_, node)| {
+                [node.label(), node.value()]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| text.contains("Only here"))
+            })
+        };
+        app.library.liked.items.truncate(2);
+        app.library.liked.revision += 1;
+        app.apply(Action::ToggleSaved(FILE.into()), &ctx);
+        app.open(Page::LikedSongs);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(shown(&tree));
+        app.apply(Action::ToggleSaved(FILE.into()), &ctx);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!shown(&tree));
+        app.backend.shutdown();
+    }
+
     #[test]
     fn a_refused_soloist_sign_in_leads_to_another_key() {
         if !crate::soloist::install::supported() {

@@ -302,10 +302,23 @@ fn leading_tags_len(file: &mut (impl Read + Seek), len: u64) -> io::Result<u64> 
 }
 
 fn get_uri_from_file(audio_path: &Path, file_extension: &str) -> Result<SpotifyUri, Error> {
-    uri_from_source(Box::new(BoundedFile::open(audio_path)?), file_extension)
+    // A file without tags goes by its name, as it does in Spotify's own app.
+    let name = audio_path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    uri_from_source(
+        Box::new(BoundedFile::open(audio_path)?),
+        file_extension,
+        &name,
+    )
 }
 
-fn uri_from_source(src: Box<dyn MediaSource>, file_extension: &str) -> Result<SpotifyUri, Error> {
+fn uri_from_source(
+    src: Box<dyn MediaSource>,
+    file_extension: &str,
+    untagged_title: &str,
+) -> Result<SpotifyUri, Error> {
     let mss = MediaSourceStream::new(src, Default::default());
 
     let mut hint = Hint::new();
@@ -328,7 +341,11 @@ fn uri_from_source(src: Box<dyn MediaSource>, file_extension: &str) -> Result<Sp
         Some(metadata_rev.tags().to_vec())
     }
 
-    for tag in get_tags(&mut probed).ok_or(Error::internal("Failed to probe audio tags"))? {
+    let tags = get_tags(&mut probed);
+    if tags.is_none() {
+        track_title = Some(untagged_title.to_owned());
+    }
+    for tag in tags.unwrap_or_default() {
         if let Some(std_key) = tag.std_key {
             match std_key {
                 StandardTagKey::Album => {
@@ -431,6 +448,33 @@ mod tests {
     fn fake_read(path: &Path, _: &str) -> Result<SpotifyUri, Error> {
         let contents = fs::read_to_string(path)?;
         Ok(local(contents.trim(), contents.len() as u64))
+    }
+
+    /// A download with no tags at all was left out of the folder.
+    #[test]
+    fn a_file_without_tags_goes_by_its_name() {
+        let folder = Folder::new("untagged");
+        // Silent MPEG-1 Layer III frames, 128 kbit/s at 44.1 kHz.
+        let mut frame = vec![0u8; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+        let path = folder.0.join("Без тегов (live).mp3");
+        fs::write(&path, frame.repeat(200)).unwrap();
+        let uri = get_uri_from_file(&path, "mp3").unwrap();
+        let SpotifyUri::Local {
+            artist,
+            album_title,
+            track_title,
+            duration,
+        } = uri
+        else {
+            panic!("not a local file");
+        };
+        assert_eq!((artist.as_str(), album_title.as_str()), ("", ""));
+        let title: String = form_urlencoded::parse(format!("t={track_title}").as_bytes())
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        assert_eq!(title, "Без тегов (live)");
+        assert_eq!(duration.as_secs(), 5);
     }
 
     #[test]
@@ -601,7 +645,7 @@ mod tests {
     fn read_counted(path: &Path, extension: &str) -> (Result<SpotifyUri, Error>, usize) {
         let read = Arc::new(AtomicUsize::new(0));
         let source = Counted(BoundedFile::open(path).unwrap(), Arc::clone(&read));
-        let uri = uri_from_source(Box::new(source), extension);
+        let uri = uri_from_source(Box::new(source), extension, "");
         (uri, read.load(Ordering::Relaxed))
     }
 

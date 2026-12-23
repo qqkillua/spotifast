@@ -3559,6 +3559,9 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         };
     let local_liked = app.liked_local_files.len() as u32;
     let items = with_liked_local_files(app, items, revision);
+    // The rows shown change with the songs liked here too, and a view kept
+    // from before one was unliked would point past them.
+    let rows_revision = revision.rotate_left(32) ^ app.liked_local_revision;
     if items.is_empty() && !app.network_reachable {
         widgets::empty_state(
             ui,
@@ -3624,7 +3627,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             sort,
             plays_shown_rows: false,
         },
-        app.library.liked.revision,
+        rows_revision,
     );
     let all_uris: Arc<[String]> = items
         .iter()
@@ -3686,7 +3689,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             error: error.as_deref(),
             can_load_more,
             filter: &filter,
-            items_revision: app.library.liked.revision,
+            items_revision: rows_revision,
             plays_shown_rows: false,
         },
     );
