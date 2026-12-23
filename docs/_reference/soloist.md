@@ -304,8 +304,12 @@ files, and Spotify may refuse the built-in player the audio keys for its own
 songs. So a list of only local files, such as the **Local files** page, plays
 on the built-in player, and a list mixing both plays run by run: Spotify songs
 on Soloist, local files on the built-in player, each run starting when the
-one before it ends. Any other play ends such a list. The runs play
-in the list's order, also with shuffle on.
+one before it ends. Any other play ends such a list. Shuffle and repeat
+apply to the whole list, whichever player has the song: a shuffled playlist
+draws from all its rows as they load, and turning shuffle on or off takes
+effect after the song playing. **Next up** shows what the list plays next on
+either player. Handing over from one player to the other can leave a short
+pause.
 The Soloist API itself provides no PCM stream. OS audio processing does not
 establish which Spotify format was delivered, and is not advertised as
 bit-perfect or as a DRM workaround.

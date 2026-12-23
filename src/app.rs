@@ -320,9 +320,25 @@ pub(crate) struct SegmentPlan {
     pub polled_at: Option<Instant>,
     /// Where the playlist goes on after the rows planned so far.
     rest: Option<PlanRest>,
-    /// The playlist Soloist plays the first run of as a whole, when its
+    /// The playlist Soloist plays the current run of as a whole, when its
     /// local files turned up only once it was playing.
     context: Option<String>,
+    /// The player has more songs after this run than the plan does, so the
+    /// next run has to start as this one's last song ends.
+    overruns: bool,
+    /// What was asked to play, for the order to be made anew.
+    source: PlayRequest,
+    shuffled: bool,
+    /// Repeat the whole list. Each player only has a run of it, and would
+    /// repeat that.
+    repeat: bool,
+}
+
+impl SegmentPlan {
+    /// Whether something plays after the current run.
+    fn more_follows(&self) -> bool {
+        self.index + 1 < self.segments.len() || self.rest.is_some() || self.repeat
+    }
 }
 
 /// The rows of a playlist still to be planned.
@@ -349,6 +365,9 @@ const LIKED_OPEN_POLL: Duration = Duration::from_secs(120);
 /// How few songs may be left in a plan, or loaded after the song playing,
 /// before more of the playlist is read.
 const SONGS_AHEAD: usize = 50;
+/// How long before the end of a run's last song the next one starts, when its
+/// player would go on to a song of its own.
+const RUN_CUT: Duration = Duration::from_millis(250);
 /// How long a run may take to start before the plan gives up on it.
 const SEGMENT_START_GRACE: Duration = Duration::from_secs(20);
 /// How often a run on Soloist may ask for its state out of turn. Each read
@@ -2731,7 +2750,7 @@ impl App {
                 // what the spinner follows.
                 loading: self.local.loading,
                 shuffle: self.shuffle_wanted,
-                repeat: self.local.repeat,
+                repeat: self.shown_repeat(self.local.repeat),
                 volume_percent: volume_to_percent(self.local.volume),
                 can_control: true,
                 can_set_volume: true,
@@ -2830,7 +2849,7 @@ impl App {
             playing,
             loading: false,
             shuffle: self.shuffle_wanted,
-            repeat: RepeatMode::from_api(&remote.state.repeat_state),
+            repeat: self.shown_repeat(RepeatMode::from_api(&remote.state.repeat_state)),
             volume_percent: volume,
             // A restricted device is driven over the playback session's
             // Connect link instead, see `crate::sonos`.
@@ -2841,6 +2860,17 @@ impl App {
             is_episode,
             resuming: false,
         })
+    }
+
+    /// The repeat mode to show for a player's own: the plan of a mixed list
+    /// repeats it, with the players' repeat off.
+    fn shown_repeat(&self, player: RepeatMode) -> RepeatMode {
+        let repeats = self.segment_plan.as_ref().is_some_and(|plan| plan.repeat);
+        if repeats && player == RepeatMode::Off {
+            RepeatMode::Context
+        } else {
+            player
+        }
     }
 
     /// Last session's track, shown paused when no device is playing.
@@ -5008,7 +5038,8 @@ impl App {
     fn tick(&mut self, ctx: &egui::Context) {
         if self.segment_plan.is_some() {
             self.advance_segments();
-            ctx.request_repaint_after(Duration::from_millis(500));
+            let cut = self.run_cut_in().unwrap_or(Duration::MAX);
+            ctx.request_repaint_after(cut.min(Duration::from_millis(500)));
         } else {
             self.plan_playing_playlist();
         }
@@ -8076,6 +8107,9 @@ impl App {
             self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
             return;
         }
+        if self.play_planned_song(index, &uri) {
+            return;
+        }
         let local = matches!(self.target(), Target::Local);
         let current = self.current_track_uri();
         let Loadable::Loaded(queue) = &mut self.queue else {
@@ -9116,6 +9150,7 @@ impl App {
                                 .as_ref()
                                 .map(|remote| remote.state.shuffle_state),
                         ) && previous != current
+                            && self.segment_plan.is_none()
                             && self
                                 .shuffle_set_at
                                 .is_none_or(|at| at.elapsed() > Duration::from_secs(5))
@@ -9196,7 +9231,8 @@ impl App {
                     return;
                 }
                 self.queue_stale_retries = 0;
-                if result.is_ok() {
+                if let Ok(fetched) = &mut result {
+                    self.show_planned_songs(fetched);
                     self.queue_cleared = None;
                     self.queue_shuffle_pending = None;
                     self.queue_reorder_pending = None;
@@ -11045,6 +11081,12 @@ impl App {
                 protected_playlists.insert(id.clone());
             }
         }
+        // A mixed list is planned from its rows again when it repeats.
+        if let Some(plan) = &self.segment_plan
+            && let Some(id) = plan.source.context_uri.as_deref().and_then(util::uri_id)
+        {
+            protected_playlists.insert(id.to_owned());
+        }
         let mut protected_albums = HashSet::new();
         let mut protected_artists = HashSet::new();
         let mut protected_shows = HashSet::new();
@@ -11516,8 +11558,17 @@ impl App {
             self.clear_play_pending();
             return;
         }
+        let mut kept_repeat = false;
         if forced.is_none() {
-            self.segment_plan = self.segment_plan_for(&request);
+            if shuffle_first {
+                self.shuffle_wanted = true;
+                self.shuffle_set_at = Some(Instant::now());
+            }
+            let plan = self.segment_plan_for(&request);
+            // The players were told not to repeat, so what plays next has to
+            // be told of it again.
+            kept_repeat = self.segment_plan.take().is_some_and(|plan| plan.repeat);
+            self.segment_plan = plan;
             if self.segment_plan.is_some() {
                 self.start_segment();
                 return;
@@ -11623,6 +11674,9 @@ impl App {
                 self.clear_play_pending();
                 return;
             }
+        }
+        if kept_repeat {
+            self.repeat_wanted_on(target.clone(), RepeatMode::Context);
         }
         self.queue_start_pending = Some(target.clone());
         // Held for Soloist, never handed to the built-in player meanwhile.
@@ -12383,6 +12437,11 @@ impl App {
             assumed.shuffle = Some(shuffle);
         }
         self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+        if self.segment_plan.is_some() {
+            // The plan holds the order; its players only get runs of it.
+            self.reorder_segments(shuffle);
+            return;
+        }
         self.note_shuffle_pending();
         match self.target() {
             Target::Local => {
@@ -12458,12 +12517,26 @@ impl App {
     }
 
     fn set_repeat(&mut self, mode: RepeatMode) {
+        self.repeat_wanted_on(self.target(), mode);
+    }
+
+    fn repeat_wanted_on(&mut self, target: Target, wanted: RepeatMode) {
         // Next up leaves Spotify's padding out only with Repeat off.
         self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
-        match self.target() {
+        let mode = match self.segment_plan.as_mut() {
+            Some(plan) => {
+                plan.repeat = wanted == RepeatMode::Context;
+                match wanted {
+                    RepeatMode::Context => RepeatMode::Off,
+                    mode => mode,
+                }
+            }
+            None => wanted,
+        };
+        match target {
             Target::Local => {
                 self.local.repeat = mode;
-                self.repeat_wanted = mode;
+                self.repeat_wanted = wanted;
                 self.session_dirty = true;
                 self.backend.player(PlayerCommand::Repeat(mode));
             }
@@ -12935,6 +13008,59 @@ impl App {
         };
         let queued = Self::end_of_queued_rows(&fetched.queue, self.queued_by_hand());
         Self::drop_wraparound(&mut fetched.queue, queued, current.uri());
+    }
+
+    /// The songs a mixed list plays after this one, as run and place in it.
+    fn planned_ahead(&self) -> impl Iterator<Item = (usize, usize, &String)> {
+        self.segment_plan.iter().flat_map(|plan| {
+            let runs = plan.segments.iter().enumerate().skip(plan.index);
+            runs.flat_map(|(run, segment)| {
+                let songs = segment.uris.iter().enumerate();
+                songs.map(move |(at, uri)| (run, at, uri))
+            })
+            .skip(plan.cursor + 1)
+        })
+    }
+
+    /// Each player knows only its run of a mixed list, so Next up takes its
+    /// songs from the plan. Songs queued by hand stay above them.
+    fn show_planned_songs(&self, fetched: &mut Queue) {
+        if self.segment_plan.is_none() {
+            return;
+        }
+        let queued = Self::end_of_queued_rows(&fetched.queue, self.queued_by_hand());
+        fetched.queue.truncate(queued);
+        let ahead = self.planned_ahead().take(SONGS_AHEAD);
+        fetched
+            .queue
+            .extend(ahead.map(|(_, _, uri)| self.optimistic_queue_item(uri, "")));
+    }
+
+    /// Starts the row of Next up at `index` when it belongs to a later run
+    /// of a mixed list. False when the current player can skip to it.
+    fn play_planned_song(&mut self, index: usize, uri: &str) -> bool {
+        if !self.manual_queue.is_empty() {
+            return false;
+        }
+        let chosen = self
+            .planned_ahead()
+            .nth(index)
+            .filter(|(_, _, song)| *song == uri)
+            .or_else(|| self.planned_ahead().find(|(_, _, song)| *song == uri))
+            .map(|(run, at, _)| (run, at));
+        let (Some((run, at)), Some(plan)) = (chosen, self.segment_plan.as_mut()) else {
+            return false;
+        };
+        if run == plan.index {
+            return false;
+        }
+        plan.index = run;
+        if let Loadable::Loaded(queue) = &mut self.queue {
+            let gone = queue.queue.len().min(index + 1);
+            queue.currently_playing = queue.queue.drain(..gone).next_back();
+        }
+        self.start_segment_at(at);
+        true
     }
 
     /// Drops the rows after the first `queued` from where they come back
@@ -13433,32 +13559,33 @@ impl App {
         if !self.settings.soloist_enabled || !self.local_ready || self.soloist_waiting() {
             return None;
         }
-        let (songs, playlist) = self.requested_rows(request);
         // A local file chosen by itself plays here whatever is selected, and
         // the songs after it follow it. Any other list goes where it is sent.
         let target = self.target();
         if target != Target::Local
             && !self.is_own_soloist(&target)
-            && songs
+            && self
+                .requested_songs(request)
                 .first()
                 .is_none_or(|uri| self.local_file(uri).is_none())
         {
             return None;
         }
-        let planned = &songs[..songs.len().min(MAX_PLAYED_URIS)];
-        let rest = playlist.and_then(|(id, first)| {
-            let items = &self.playlist_pages.get(&id)?.items;
-            (planned.len() < songs.len() || items.next_offset.is_some()).then(|| PlanRest {
-                playlist: id,
-                next: first + planned.len() as u32,
-                total: items.total,
-            })
-        });
-        let mut segments: Vec<Segment> = Vec::new();
-        self.add_to_runs(&mut segments, 0, planned);
+        let shuffled = self.shuffle_wanted;
+        let repeat = self.repeats_list(&target);
+        let (segments, rest) = self.runs_of(request, shuffled);
+        let mut source = request.clone();
+        source.offset_uri = None;
+        source.offset_position = None;
+        source.position_ms = 0;
         let mixed =
             segments.iter().any(|segment| segment.local) && (segments.len() > 1 || rest.is_some());
-        mixed.then(|| SegmentPlan {
+        // A list that repeats comes back to what is not left of it now.
+        let comes_back = repeat && !segments.is_empty() && {
+            let (whole, _) = self.runs_of(&source, false);
+            whole.iter().any(|segment| segment.local) && whole.iter().any(|segment| !segment.local)
+        };
+        (mixed || comes_back).then(|| SegmentPlan {
             segments,
             index: 0,
             started: false,
@@ -13469,7 +13596,195 @@ impl App {
             polled_at: None,
             rest,
             context: None,
+            overruns: false,
+            source,
+            shuffled,
+            repeat,
         })
+    }
+
+    /// Whether the list playing on `target` is to repeat.
+    fn repeats_list(&self, target: &Target) -> bool {
+        let player = match target {
+            Target::Remote(_) => self.remote_fresh().map_or(self.repeat_wanted, |remote| {
+                RepeatMode::from_api(&remote.state.repeat_state)
+            }),
+            Target::Local => self.local_repeat(),
+        };
+        self.shown_repeat(player) == RepeatMode::Context
+    }
+
+    /// The runs of what `request` plays, in its order or shuffled after the
+    /// song it starts at, and the rows of a playlist that are yet to load.
+    fn runs_of(&self, request: &PlayRequest, shuffled: bool) -> (Vec<Segment>, Option<PlanRest>) {
+        let (songs, playlist) = if shuffled {
+            self.shuffled_rows(request)
+        } else {
+            self.requested_rows(request)
+        };
+        let most = if shuffled {
+            songs.len()
+        } else {
+            MAX_PLAYED_URIS
+        };
+        let planned = &songs[..songs.len().min(most)];
+        let rest = playlist.and_then(|(id, first)| {
+            let items = &self.playlist_pages.get(&id)?.items;
+            (planned.len() < songs.len() || items.next_offset.is_some()).then(|| PlanRest {
+                playlist: id,
+                next: first + planned.len() as u32,
+                total: items.total,
+            })
+        });
+        let mut segments: Vec<Segment> = Vec::new();
+        self.add_to_runs(&mut segments, 0, planned);
+        (segments, rest)
+    }
+
+    /// All loaded songs of what `request` plays, shuffled after the one it
+    /// starts at, with the playlist and the position its rows load from.
+    fn shuffled_rows(&self, request: &PlayRequest) -> (Vec<String>, Option<(String, u32)>) {
+        use rand::seq::SliceRandom as _;
+        let chosen = request.offset_uri.is_some() || request.offset_position.is_some();
+        let start = self.requested_songs(request).into_iter().next();
+        if chosen && start.is_none() {
+            return (Vec::new(), None);
+        }
+        let (mut rows, playlist) = if request.uris.is_empty() {
+            let Some((id, page)) = request
+                .context_uri
+                .as_deref()
+                .and_then(|context| context.strip_prefix("spotify:playlist:"))
+                .and_then(|id| Some((id, self.playlist_pages.get(id)?)))
+            else {
+                return (Vec::new(), None);
+            };
+            (
+                Self::row_uris(&page.items.items),
+                Some((id.to_owned(), page.items.base_offset)),
+            )
+        } else {
+            (request.uris.clone(), None)
+        };
+        rows.shuffle(&mut rand::rng());
+        if chosen && let Some(at) = rows.iter().position(|uri| Some(uri) == start.as_ref()) {
+            rows.swap(0, at);
+        }
+        (rows, playlist)
+    }
+
+    /// Puts the songs after the one playing in the other order. Its player
+    /// keeps the run it has, so that run now ends with this song.
+    fn reorder_segments(&mut self, shuffled: bool) {
+        let Some(plan) = self.segment_plan.as_ref() else {
+            return;
+        };
+        let run = &plan.segments[plan.index];
+        let song = run.uris[plan.cursor].clone();
+        let mut request = plan.source.clone();
+        if request.uris.is_empty() {
+            request.offset_uri = Some(song.clone());
+        } else {
+            let Some(at) = request.uris.iter().position(|uri| *uri == song) else {
+                return;
+            };
+            request.offset_position = Some(at as u32);
+        }
+        let (order, rest) = self.runs_of(&request, shuffled);
+        if order.is_empty() {
+            // The song's place is not loaded: keep what is planned.
+            return;
+        }
+        let after: Vec<String> = order.into_iter().flat_map(|run| run.uris).skip(1).collect();
+        let mut segments = plan.segments[..plan.index].to_vec();
+        if plan.cursor > 0 {
+            segments.push(Segment {
+                local: run.local,
+                uris: run.uris[..plan.cursor].to_vec(),
+            });
+        }
+        let index = segments.len();
+        segments.push(Segment {
+            local: run.local,
+            uris: vec![song],
+        });
+        self.add_to_runs(&mut segments, index + 1, &after);
+        let overruns = plan.overruns || plan.cursor + 1 < run.uris.len();
+        let started = plan.started;
+        let plan = self.segment_plan.as_mut().unwrap();
+        plan.segments = segments;
+        plan.index = index;
+        plan.cursor = 0;
+        plan.rest = rest;
+        plan.shuffled = shuffled;
+        plan.overruns = overruns;
+        if !started {
+            // Its player may not have the run yet, or be waited for.
+            self.start_segment();
+        }
+    }
+
+    /// Goes on to the next run, or to the list's start when it repeats.
+    fn next_run(&mut self) {
+        let Some(plan) = self.segment_plan.as_ref() else {
+            return;
+        };
+        if plan.index + 1 < plan.segments.len() {
+            self.segment_plan.as_mut().unwrap().index += 1;
+        } else if plan.rest.is_some() {
+            // The rest of the playlist is still loading.
+            return;
+        } else if plan.repeat {
+            let (segments, rest) = self.runs_of(&plan.source, plan.shuffled);
+            let plan = self.segment_plan.as_mut().unwrap();
+            if segments.is_empty() {
+                // Without its rows at hand the list repeats as planned.
+                plan.index = 0;
+            } else {
+                // The run that just ended stays before the first, to go back
+                // to and for its player to be let go of.
+                let ended = plan.segments.swap_remove(plan.index);
+                plan.segments = std::iter::once(ended).chain(segments).collect();
+                plan.rest = rest;
+                plan.index = 1;
+            }
+        } else {
+            self.segment_plan = None;
+            return;
+        }
+        self.start_segment();
+    }
+
+    /// How long until the next run has to start by itself, because the
+    /// player would go on past the last song of this one.
+    fn run_cut_in(&self) -> Option<Duration> {
+        let plan = self.segment_plan.as_ref()?;
+        let segment = &plan.segments[plan.index];
+        if !plan.overruns || !plan.started || !self.manual_queue.is_empty() {
+            return None;
+        }
+        let (uri, playing, _) = self.segment_player_state(segment.local)?;
+        if !playing || Self::run_position(segment, plan.cursor, &uri)? + 1 != segment.uris.len() {
+            return None;
+        }
+        let (position, duration, repeat) = if segment.local {
+            let track = self.local.track.as_ref()?;
+            (
+                self.local.position_now(),
+                track.duration_ms,
+                self.local.repeat,
+            )
+        } else {
+            let remote = self.remote_fresh()?;
+            let passed = remote.received_at.elapsed().as_millis() as u32;
+            (
+                remote.state.progress_ms?.saturating_add(passed),
+                remote.state.item.as_ref()?.duration_ms(),
+                RepeatMode::from_api(&remote.state.repeat_state),
+            )
+        };
+        let left = Duration::from_millis(u64::from(duration.saturating_sub(position)));
+        (duration > 0 && repeat != RepeatMode::Track).then(|| left.saturating_sub(RUN_CUT))
     }
 
     /// Plans more of the playlist once few songs of the plan are left,
@@ -13485,7 +13800,8 @@ impl App {
             .iter()
             .map(|segment| segment.uris.len())
             .sum();
-        if left.saturating_sub(plan.cursor) > SONGS_AHEAD {
+        // A shuffled list needs all its songs to draw the next one from.
+        if left.saturating_sub(plan.cursor) > SONGS_AHEAD && !plan.shuffled {
             return;
         }
         let page_key = Page::Playlist(rest.playlist.clone());
@@ -13510,7 +13826,18 @@ impl App {
         let rows = Self::row_uris(&items.items[(rest.next - loaded.start) as usize..]);
         let rows = &rows[..rows.len().min(MAX_PLAYED_URIS)];
         let mut segments = plan.segments.clone();
-        self.add_to_runs(&mut segments, plan.index + 1, rows);
+        if plan.shuffled {
+            use rand::seq::SliceRandom as _;
+            let mut ahead: Vec<String> = segments
+                .drain(plan.index + 1..)
+                .flat_map(|run| run.uris)
+                .chain(rows.iter().cloned())
+                .collect();
+            ahead.shuffle(&mut rand::rng());
+            self.add_to_runs(&mut segments, plan.index + 1, &ahead);
+        } else {
+            self.add_to_runs(&mut segments, plan.index + 1, rows);
+        }
         let plan = self.segment_plan.as_mut().unwrap();
         plan.segments = segments;
         plan.rest = Some(PlanRest {
@@ -13540,13 +13867,10 @@ impl App {
             return;
         };
         let state = &remote.state;
-        if !state.is_playing
-            || state.shuffle_state
-            || self.shuffle_wanted
-            || !matches!(RepeatMode::from_api(&state.repeat_state), RepeatMode::Off)
-        {
+        if !state.is_playing {
             return;
         }
+        let shuffled = state.shuffle_state || self.shuffle_wanted;
         let (Some(uri), Some(context)) = (
             state.item.as_ref().map(|item| item.uri().to_owned()),
             state.context.as_ref().map(|context| context.uri.clone()),
@@ -13568,16 +13892,43 @@ impl App {
         let rows = Self::row_uris(&page.items.items);
         let more = page.items.next_offset.is_some();
         let at = rows.iter().position(|row| *row == uri);
-        let ahead = &rows[at.unwrap_or(rows.len())..];
-        if ahead.iter().any(|row| self.local_file(row).is_some()) {
+        // Shuffled, any row may come next.
+        let ahead = &rows[if shuffled {
+            0
+        } else {
+            at.unwrap_or(rows.len())
+        }..];
+        if at.is_some() && ahead.iter().any(|row| self.local_file(row).is_some()) {
+            self.shuffle_wanted = shuffled;
             let request = PlayRequest::context(context.clone()).starting_at_uri(&uri);
-            self.segment_plan = self.segment_plan_for(&request).map(|plan| SegmentPlan {
+            let Some(mut plan) = self.segment_plan_for(&request) else {
+                return;
+            };
+            // The songs before this one, for Previous to go back to.
+            let mut segments = Vec::new();
+            if shuffled {
+                // Soloist drew an order of its own: only this song is sure.
+                let first = plan.segments[0].uris.split_off(1);
+                self.add_to_runs(&mut segments, 0, &[uri]);
+                let after: Vec<String> = first
+                    .into_iter()
+                    .chain(plan.segments.drain(1..).flat_map(|run| run.uris))
+                    .collect();
+                self.add_to_runs(&mut segments, 1, &after);
+            } else {
+                self.add_to_runs(&mut segments, 0, &rows[..at.unwrap_or(0)]);
+                plan.index = segments.len();
+                segments.append(&mut plan.segments);
+            }
+            self.segment_plan = Some(SegmentPlan {
+                segments,
                 started: true,
                 context: Some(context),
+                overruns: true,
                 ..plan
             });
         } else if more
-            && ahead.len() <= SONGS_AHEAD
+            && (shuffled || ahead.len() <= SONGS_AHEAD)
             && (at.is_some() || page.items.base_offset == 0)
         {
             self.load_more(Page::Playlist(id));
@@ -13604,10 +13955,11 @@ impl App {
         plan.near_end = false;
         plan.polled_at = None;
         plan.context = None;
+        plan.overruns = false;
         let mut request = PlayRequest::tracks(segment.uris).starting_at_index(cursor as u32);
         // Soloist follows a song played on its own with Autoplay's, which
         // would sound before the local file that comes next.
-        request.ends_the_list = plan.index + 1 < plan.segments.len() || plan.rest.is_some();
+        request.ends_the_list = plan.more_follows();
         let target = self.segment_target(segment.local);
         if let Target::Remote(device_id) = &target {
             self.play_run_in_order(device_id.clone());
@@ -13677,7 +14029,7 @@ impl App {
         };
         let segment = &plan.segments[plan.index];
         if !self.manual_queue.is_empty()
-            || plan.index + 1 >= plan.segments.len()
+            || plan.index + 1 >= plan.segments.len() && (plan.rest.is_some() || !plan.repeat)
             || self
                 .segment_player_state(segment.local)
                 .is_none_or(|(uri, _, _)| {
@@ -13686,10 +14038,7 @@ impl App {
         {
             return false;
         }
-        if let Some(plan) = self.segment_plan.as_mut() {
-            plan.index += 1;
-        }
-        self.start_segment();
+        self.next_run();
         true
     }
 
@@ -13715,8 +14064,16 @@ impl App {
         let Some(plan) = self.segment_plan.as_ref() else {
             return false;
         };
-        if plan.index == 0 || plan.cursor != 0 || !self.manual_queue.is_empty() {
+        if plan.cursor != 0 || !self.manual_queue.is_empty() {
             return false;
+        }
+        if plan.index == 0 {
+            // What the player would step back to is not the plan's.
+            let restart = plan.overruns;
+            if restart {
+                self.seek(0);
+            }
+            return restart;
         }
         let current = &plan.segments[plan.index];
         if self.now_playing_live().is_none_or(|now| {
@@ -13831,8 +14188,7 @@ impl App {
                     {
                         let mut request = PlayRequest::tracks(segment.uris.clone())
                             .starting_at_index(plan.cursor as u32);
-                        request.ends_the_list =
-                            plan.index + 1 < plan.segments.len() || plan.rest.is_some();
+                        request.ends_the_list = plan.more_follows();
                         self.segment_plan.as_mut().unwrap().retried = true;
                         self.backend.api(ApiRequest::Remote {
                             action: RemoteAction::Play,
@@ -13887,6 +14243,11 @@ impl App {
         if !self.manual_queue.is_empty() {
             return;
         }
+        // The player has a song of its own to go on to: do not wait for it.
+        if self.run_cut_in() == Some(Duration::ZERO) {
+            self.next_run();
+            return;
+        }
         // Moved past the run (an autoplayed song), or stopped at its end.
         if !(position.is_none() && !uri.is_empty() || (ended && (last || uri.is_empty()))) {
             if !local && last {
@@ -13894,12 +14255,7 @@ impl App {
             }
             return;
         }
-        if plan.index + 1 < plan.segments.len() {
-            plan.index += 1;
-            self.start_segment();
-        } else if plan.rest.is_none() {
-            self.segment_plan = None;
-        }
+        self.next_run();
     }
 
     /// A local file as a track, from what its URI says of it. A file with no
@@ -17179,7 +17535,7 @@ impl App {
                     .map(|queue| queue.queue.iter().take(30).cloned().collect())
                     .unwrap_or_default(),
                 shuffle_on: self.shuffle_wanted,
-                repeat: self.local_repeat().api_name().into(),
+                repeat: self.shown_repeat(self.local_repeat()).api_name().into(),
                 sorts: self
                     .table_sorts
                     .iter()
@@ -27579,17 +27935,297 @@ mod tests {
         app.plan_playing_playlist();
         let plan = app.segment_plan.clone().expect("planned while it plays");
         assert!(plan.started);
-        assert_eq!(plan.segments[0].uris, ["spotify:track:b"]);
+        assert_eq!(plan.segments[plan.index].uris, ["spotify:track:b"]);
         assert!(app.backend.take_remote_play_requests().is_empty());
         // Soloist goes on to the next song it can play: the file's turn.
         app.remote = Some(playing("spotify:track:c", list));
         app.advance_segments();
-        assert_eq!(app.segment_plan.as_ref().unwrap().index, 1);
+        assert_eq!(app.segment_plan.as_ref().unwrap().index, plan.index + 1);
         // Something else put on from a phone is left alone.
         app.segment_plan = Some(plan);
         app.remote = Some(playing("spotify:track:z", "spotify:album:other"));
         app.advance_segments();
         assert_eq!(app.segment_plan, None);
+        app.backend.shutdown();
+    }
+
+    /// Soloist playing `uri` from `context`, `left` milliseconds before its
+    /// end.
+    fn soloist_plays(uri: &str, context: Option<&str>, left: u32) -> RemoteSnapshot {
+        let mut remote = run_state(true, Some(100_000 - left));
+        remote.state.context = context.map(|uri| crate::api::models::Context {
+            uri: uri.into(),
+            ..Default::default()
+        });
+        if let Some(PlayableItem::Track(track)) = remote.state.item.as_mut() {
+            track.uri = uri.into();
+        }
+        remote
+    }
+
+    fn planned_songs(plan: &SegmentPlan) -> Vec<String> {
+        let mut songs: Vec<String> = plan
+            .segments
+            .iter()
+            .flat_map(|run| run.uris.clone())
+            .collect();
+        songs.sort();
+        songs
+    }
+
+    fn mixed_songs(count: usize) -> Vec<String> {
+        (0..count)
+            .map(|at| format!("spotify:track:{at}"))
+            .chain([LOCAL_SONG.to_owned()])
+            .collect()
+    }
+
+    #[test]
+    fn a_shuffled_mixed_list_starts_at_the_chosen_song_and_keeps_every_song() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.shuffle_wanted = true;
+        let mut songs = mixed_songs(40);
+        app.start_play(
+            PlayRequest::tracks(songs.clone()).starting_at_index(7),
+            false,
+        );
+        let plan = app.segment_plan.clone().unwrap();
+        assert_eq!(plan.segments[0].uris[0], "spotify:track:7");
+        let order: Vec<String> = plan
+            .segments
+            .iter()
+            .flat_map(|run| run.uris.clone())
+            .collect();
+        assert_ne!(order, songs, "not the list's order");
+        songs.sort();
+        assert_eq!(planned_songs(&plan), songs);
+        assert!(app.shuffle_wanted);
+        // Off again: what follows the song playing is the list's order.
+        app.remote = Some(soloist_plays("spotify:track:7", None, 90_000));
+        app.advance_segments();
+        app.apply(Action::SetShuffle(false), &egui::Context::default());
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert_eq!(plan.segments[plan.index].uris, ["spotify:track:7"]);
+        assert_eq!(
+            plan.segments[plan.index + 1].uris[..2],
+            ["spotify:track:8", "spotify:track:9"]
+        );
+        assert!(!app.now_playing().unwrap().shuffle);
+        app.backend.shutdown();
+    }
+
+    /// Soloist still has the run it was given, so the plan must not wait for
+    /// it to come to an end of its own.
+    #[test]
+    fn shuffle_turned_on_midway_takes_effect_after_the_song_playing() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.start_play(PlayRequest::tracks(mixed_songs(30)), false);
+        for song in ["spotify:track:0", "spotify:track:2"] {
+            app.remote = Some(soloist_plays(song, None, 50_000));
+            app.advance_segments();
+        }
+        app.backend.take_remote_play_requests();
+        app.apply(Action::ToggleShuffle, &egui::Context::default());
+        assert!(app.now_playing().unwrap().shuffle);
+        assert!(
+            app.backend.take_remote_play_requests().is_empty(),
+            "the song goes on"
+        );
+        let cut = app.run_cut_in().unwrap();
+        assert!(cut <= Duration::from_millis(49_750), "{cut:?}");
+        assert!(cut >= Duration::from_millis(49_000), "{cut:?}");
+        let index = app.segment_plan.as_ref().unwrap().index;
+        app.advance_segments();
+        assert_eq!(app.segment_plan.as_ref().unwrap().index, index);
+        app.remote = Some(soloist_plays("spotify:track:2", None, 200));
+        app.advance_segments();
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert_eq!(plan.index, index + 1);
+        assert!(!plan.overruns, "the next run ends by itself");
+        assert_eq!(
+            plan.segments[0].uris,
+            ["spotify:track:0", "spotify:track:1"],
+            "Previous can go back"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_repeated_mixed_list_starts_over_and_shows_repeat() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.local.connected = true;
+        app.remote.as_mut().unwrap().state.repeat_state = "context".into();
+        let songs = vec!["spotify:track:b".to_owned(), LOCAL_SONG.to_owned()];
+        app.start_play(PlayRequest::tracks(songs).starting_at_index(1), false);
+        let plan = app.segment_plan.as_ref().expect("it comes back to b");
+        assert!(plan.repeat && plan.segments[0].local);
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: LOCAL_SONG.into(),
+            duration_ms: 100_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.local.repeat = RepeatMode::Off;
+        app.advance_segments();
+        assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Context);
+        app.local.playback = Playback::Stopped;
+        app.advance_segments();
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert_eq!(plan.segments[plan.index].uris, ["spotify:track:b"]);
+        assert_eq!(
+            app.queue_start_pending,
+            Some(Target::Remote(Some("soloist".into())))
+        );
+        assert!(app.local_released, "the built-in player let go");
+        // Turned off, the list ends at its end.
+        app.set_repeat(RepeatMode::Off);
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert!(!plan.repeat);
+        app.backend.shutdown();
+    }
+
+    /// The player itself would name the songs it goes on to, not the plan's.
+    #[test]
+    fn next_up_shows_the_plan_and_a_later_run_starts_from_it() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        let songs: Vec<String> = ["spotify:track:a", "spotify:track:b", LOCAL_SONG]
+            .into_iter()
+            .chain(["spotify:track:c", "spotify:track:d"])
+            .map(str::to_owned)
+            .collect();
+        app.start_play(PlayRequest::tracks(songs), false);
+        app.remote = Some(soloist_plays("spotify:track:a", None, 50_000));
+        app.advance_segments();
+        app.intent_track = None;
+        let row = |uri: &str| {
+            PlayableItem::Track(Track {
+                uri: uri.into(),
+                ..Default::default()
+            })
+        };
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(row("spotify:track:a")),
+                queue: vec![row("spotify:track:b"), row("spotify:track:autoplay")],
+            }),
+        });
+        let shown: Vec<&str> = app
+            .queue
+            .get()
+            .unwrap()
+            .queue
+            .iter()
+            .map(PlayableItem::uri)
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "spotify:track:b",
+                LOCAL_SONG,
+                "spotify:track:c",
+                "spotify:track:d"
+            ]
+        );
+        app.backend.take_remote_play_requests();
+        app.play_queue_item(3, "spotify:track:d".into());
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert_eq!((plan.index, plan.cursor), (2, 1));
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "one play, not a skip per row");
+        app.backend.shutdown();
+    }
+
+    /// After the last local file of a list that repeats, only Spotify songs
+    /// are left, but the file comes round again.
+    #[test]
+    fn a_repeated_list_is_planned_past_its_last_local_file() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        let request = PlayRequest::tracks(vec![LOCAL_SONG.into(), "spotify:track:b".into()])
+            .starting_at_index(1);
+        assert_eq!(app.segment_plan_for(&request), None);
+        app.remote.as_mut().unwrap().state.repeat_state = "context".into();
+        assert!(app.segment_plan_for(&request).is_some());
+        let spotify = PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()]);
+        assert_eq!(app.segment_plan_for(&spotify), None);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn repeat_outlives_a_mixed_list() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.remote.as_mut().unwrap().state.repeat_state = "context".into();
+        app.start_play(
+            PlayRequest::tracks(vec!["spotify:track:b".into(), LOCAL_SONG.into()]),
+            false,
+        );
+        assert_eq!(
+            app.remote.as_ref().unwrap().state.repeat_state,
+            "off",
+            "Soloist only has a run of it"
+        );
+        app.start_play(PlayRequest::tracks(vec!["spotify:track:z".into()]), false);
+        assert_eq!(app.segment_plan, None);
+        assert_eq!(app.remote.as_ref().unwrap().state.repeat_state, "context");
+        app.backend.shutdown();
+    }
+
+    /// Soloist plays the playlist as a whole here, so nothing but the clock
+    /// keeps it from going on to a Spotify song before the file.
+    #[test]
+    fn a_file_found_later_starts_as_the_song_before_it_ends() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        let list = "spotify:playlist:long";
+        let rows = [
+            "spotify:track:a",
+            "spotify:track:b",
+            LOCAL_SONG,
+            "spotify:track:c",
+        ];
+        load_rows(&mut app, "long", 0, &rows, 4);
+        app.remote = Some(soloist_plays("spotify:track:b", Some(list), 60_000));
+        app.plan_playing_playlist();
+        app.advance_segments();
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert_eq!(plan.segments[plan.index].uris, ["spotify:track:b"]);
+        assert_eq!(plan.segments[0].uris, ["spotify:track:a"], "to go back to");
+        app.remote = Some(soloist_plays("spotify:track:b", Some(list), 200));
+        app.advance_segments();
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert!(plan.segments[plan.index].local, "before c could start");
+        assert_eq!(app.queue_start_pending, Some(Target::Local));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_shuffled_playlist_draws_from_the_rows_that_load_later() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.shuffle_wanted = true;
+        let songs = mixed_songs(30);
+        let rows: Vec<&str> = songs.iter().map(String::as_str).collect();
+        load_rows(&mut app, "long", 0, &rows[..10], 31);
+        app.remote = Some(soloist_plays(
+            "spotify:track:4",
+            Some("spotify:playlist:long"),
+            60_000,
+        ));
+        app.plan_playing_playlist();
+        assert!(app.playlist_pages["long"].items.loading, "all of it");
+        load_rows(&mut app, "long", 0, &rows[..20], 31);
+        app.start_play(
+            PlayRequest::context("spotify:playlist:long").starting_at_uri("spotify:track:4"),
+            false,
+        );
+        assert_eq!(app.segment_plan, None, "no file is known of yet");
+        load_rows(&mut app, "long", 0, &rows, 31);
+        app.queue_start_pending = None;
+        app.plan_playing_playlist();
+        let plan = app.segment_plan.as_ref().unwrap();
+        assert_eq!(plan.segments[0].uris, ["spotify:track:4"]);
+        let mut all = songs.clone();
+        all.sort();
+        assert_eq!(planned_songs(plan), all);
+        assert!(app.previous_segment(), "restarts the only song known");
         app.backend.shutdown();
     }
 
