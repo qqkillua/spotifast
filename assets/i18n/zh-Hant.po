@@ -2353,23 +2353,27 @@ msgstr "開啟裝置清單並選擇："
 
 #: src/ui/soloist.rs
 msgid "Spotify refused the sign-in"
-msgstr ""
+msgstr "Spotify 拒絕了登入"
 
 #: src/ui/soloist.rs
 msgid ""
 "Create a new key on Spotify's Soloist page, signed in there with this same "
 "Premium account, then enter it here."
 msgstr ""
+"請在 Spotify 的 Soloist 頁面用同一個 Premium "
+"帳戶登入，建立新金鑰，然後在此輸入。"
 
 #: src/ui/soloist.rs
 msgid "Soloist didn't sign in"
-msgstr ""
+msgstr "Soloist 未能登入"
 
 #: src/ui/soloist.rs
 msgid ""
 "Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
 "app on your phone instead, on the same Wi-Fi. You only do this once."
 msgstr ""
+"Spotify 已連接到它，但登入一直沒有完成。請改為在同一 Wi-Fi 下的手機 Spotify "
+"應用程式中選擇它。只需操作一次。"
 
 #: src/ui/login.rs
 msgid ""
@@ -2377,6 +2381,9 @@ msgid ""
 "Spotifast keeps trying and opens by itself once Spotify resets it. Music "
 "already playing on Soloist or your phone keeps playing."
 msgstr ""
+"Spotify 已暫停你的 Client ID：其 Development Mode 配額已用完。Spotifast "
+"會繼續嘗試，並在 Spotify 重設配額後自動開啟。Soloist "
+"或手機上正在播放的音樂會繼續播放。"
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/login.rs
@@ -2385,21 +2392,25 @@ msgid ""
 "used up. Spotifast opens by itself then. Music already playing on Soloist or "
 "your phone keeps playing."
 msgstr ""
+"Spotify 已暫停你的 Client ID，直到大約 {time}：其請求限額已用完。屆時 "
+"Spotifast 會自動開啟。Soloist 或手機上正在播放的音樂會繼續播放。"
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up until about {time}."
-msgstr ""
+msgstr "Spotify 的請求限額已用完，大約 {time} 恢復。"
 
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up."
-msgstr ""
+msgstr "Spotify 的請求限額已用完。"
 
 #: src/ui/mod.rs
 msgid ""
 "Saved playlists, songs on this computer and Soloist still work. Search, "
 "likes and other changes come back once Spotify resets it."
 msgstr ""
+"已儲存的播放清單、這部電腦上的歌曲和 Soloist "
+"仍可使用。搜尋、按讚和其他變更會在 Spotify 重設限額後恢復。"
 
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"

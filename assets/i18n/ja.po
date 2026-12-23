@@ -2425,23 +2425,27 @@ msgstr "デバイスの一覧を開いて、次を選択します："
 
 #: src/ui/soloist.rs
 msgid "Spotify refused the sign-in"
-msgstr ""
+msgstr "Spotifyがログインを拒否しました"
 
 #: src/ui/soloist.rs
 msgid ""
 "Create a new key on Spotify's Soloist page, signed in there with this same "
 "Premium account, then enter it here."
 msgstr ""
+"SpotifyのSoloistページに同じPremiumアカウントでログインして新しいキーを作成"
+"し、ここに入力してください。"
 
 #: src/ui/soloist.rs
 msgid "Soloist didn't sign in"
-msgstr ""
+msgstr "Soloistがログインできませんでした"
 
 #: src/ui/soloist.rs
 msgid ""
 "Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
 "app on your phone instead, on the same Wi-Fi. You only do this once."
 msgstr ""
+"Spotifyは接続しましたが、ログインが完了しませんでした。代わりに、同じWi-Fi上"
+"のスマートフォンのSpotifyアプリで選択してください。1回行うだけで済みます。"
 
 #: src/ui/login.rs
 msgid ""
@@ -2449,6 +2453,9 @@ msgid ""
 "Spotifast keeps trying and opens by itself once Spotify resets it. Music "
 "already playing on Soloist or your phone keeps playing."
 msgstr ""
+"SpotifyがClient IDを一時停止しました。Development Modeの割り当てを使い切って"
+"います。Spotifastは試行を続け、Spotifyがリセットすると自動的に開きます。Solo"
+"istやスマートフォンで再生中の音楽はそのまま続きます。"
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/login.rs
@@ -2457,21 +2464,26 @@ msgid ""
 "used up. Spotifast opens by itself then. Music already playing on Soloist or "
 "your phone keeps playing."
 msgstr ""
+"SpotifyがClient IDを{time}ごろまで一時停止しました。リクエストの上限に達して"
+"います。その時刻になるとSpotifastが自動的に開きます。Soloistやスマートフォン"
+"で再生中の音楽はそのまま続きます。"
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up until about {time}."
-msgstr ""
+msgstr "Spotifyのリクエスト上限に達しました。{time}ごろまで利用できません。"
 
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up."
-msgstr ""
+msgstr "Spotifyのリクエスト上限に達しました。"
 
 #: src/ui/mod.rs
 msgid ""
 "Saved playlists, songs on this computer and Soloist still work. Search, "
 "likes and other changes come back once Spotify resets it."
 msgstr ""
+"保存済みのプレイリスト、このコンピューターの曲、Soloistは引き続き使えます。"
+"検索、お気に入り、その他の変更は、Spotifyがリセットすると再び使えます。"
 
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"

@@ -3316,7 +3316,9 @@ impl Worker {
                 )
             })
             .flatten();
-        self.opened_from_memory = false;
+        if source == ApiSource::Personal {
+            self.opened_from_memory = false;
+        }
         let lease = self.credentials.lease(web_slot(source));
         let tokens = WebTokens::new(
             self.http.clone(),
@@ -3417,6 +3419,17 @@ impl Worker {
             self.forget_web_grant(source);
         } else {
             self.api.clear(source);
+            if source == ApiSource::Personal && std::mem::take(&mut self.opened_from_memory) {
+                // Spotify turned away the account the app opened as: it must
+                // not open it again, nor go on playing as it.
+                self.forget_verified_account(source);
+                if self.api.account().is_none()
+                    && let Some(engine) = self.engine.take()
+                {
+                    engine.shutdown();
+                    self.emit(Event::Playback(LocalPlayback::Unavailable));
+                }
+            }
         }
         if source == ApiSource::Shared {
             self.emit(Event::SharedGrant(false));
@@ -9877,6 +9890,29 @@ mod authorization_tests {
             "the open app is left alone"
         );
         assert!(emitted.iter().any(|event| matches!(event, Event::Api(response) if matches!(response.as_ref(), ApiResponse::Me(Ok(user)) if user.id == "alice"))));
+
+        // Or Spotify turns the account away: it does not open again. Another
+        // grant being restored meanwhile leaves that still to be settled.
+        worker.opened_from_memory = true;
+        worker.on_web_signed_in(
+            ApiSource::Shared,
+            crate::auth::StoredToken {
+                client_id: "dummy-shared-client".into(),
+                ..Default::default()
+            },
+        );
+        assert!(worker.opened_from_memory);
+        worker.api.clear(ApiSource::Shared);
+        worker.on_web_verification_failed(
+            ApiSource::Personal,
+            ApiError::Status {
+                status: 403,
+                message: "not registered".into(),
+            },
+        );
+        assert!(!worker.signed_in && !worker.opened_from_memory);
+        assert_eq!(load("personal"), None);
+        verify(&mut worker, ApiSource::Personal, "alice");
 
         // Had it been someone else's grant, nothing of either stays open.
         worker.opened_from_memory = true;

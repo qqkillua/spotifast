@@ -160,7 +160,7 @@ your Client ID has used up the allowance Spotify gives it. Requests with it
 fail until Spotify resets it, so try again later. Spotifast shows the time
 Spotify names for that and asks nothing more until then.
 
-Once Spotify has confirmed your account at least once, Spotifast opens without
+Once this version has seen Spotify confirm your account, Spotifast opens without
 asking again while the allowance is used up. Playlists it has saved, songs on
 this computer and Soloist keep working. Soloist then starts one thing at a
 time: a whole playlist or album, or a single song without the rest of its

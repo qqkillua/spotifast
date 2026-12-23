@@ -2395,23 +2395,27 @@ msgstr "기기 목록을 열고 다음을 선택합니다:"
 
 #: src/ui/soloist.rs
 msgid "Spotify refused the sign-in"
-msgstr ""
+msgstr "Spotify가 로그인을 거부했습니다"
 
 #: src/ui/soloist.rs
 msgid ""
 "Create a new key on Spotify's Soloist page, signed in there with this same "
 "Premium account, then enter it here."
 msgstr ""
+"Spotify의 Soloist 페이지에 같은 Premium 계정으로 로그인해 새 키를 만든 다음 "
+"여기에 입력하세요."
 
 #: src/ui/soloist.rs
 msgid "Soloist didn't sign in"
-msgstr ""
+msgstr "Soloist가 로그인하지 못했습니다"
 
 #: src/ui/soloist.rs
 msgid ""
 "Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
 "app on your phone instead, on the same Wi-Fi. You only do this once."
 msgstr ""
+"Spotify가 연결했지만 로그인이 끝나지 않았습니다. 대신 같은 Wi-Fi에 있는 "
+"휴대폰의 Spotify 앱에서 선택하세요. 한 번만 하면 됩니다."
 
 #: src/ui/login.rs
 msgid ""
@@ -2419,6 +2423,9 @@ msgid ""
 "Spotifast keeps trying and opens by itself once Spotify resets it. Music "
 "already playing on Soloist or your phone keeps playing."
 msgstr ""
+"Spotify가 Client ID를 일시 중지했습니다. Development Mode 할당량을 모두 "
+"사용했습니다. Spotifast는 계속 시도하며 Spotify가 초기화하면 자동으로 "
+"열립니다. Soloist나 휴대폰에서 이미 재생 중인 음악은 계속 재생됩니다."
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/login.rs
@@ -2427,21 +2434,27 @@ msgid ""
 "used up. Spotifast opens by itself then. Music already playing on Soloist or "
 "your phone keeps playing."
 msgstr ""
+"Spotify가 {time}쯤까지 Client ID를 일시 중지했습니다. 요청 한도를 모두 "
+"사용했습니다. 그때 Spotifast가 자동으로 열립니다. Soloist나 휴대폰에서 이미 "
+"재생 중인 음악은 계속 재생됩니다."
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up until about {time}."
 msgstr ""
+"Spotify 요청 한도를 모두 사용했습니다. {time}쯤 다시 사용할 수 있습니다."
 
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up."
-msgstr ""
+msgstr "Spotify 요청 한도를 모두 사용했습니다."
 
 #: src/ui/mod.rs
 msgid ""
 "Saved playlists, songs on this computer and Soloist still work. Search, "
 "likes and other changes come back once Spotify resets it."
 msgstr ""
+"저장된 플레이리스트, 이 컴퓨터의 곡, Soloist는 계속 작동합니다. 검색, 좋아요 "
+"및 기타 변경은 Spotify가 한도를 초기화하면 다시 사용할 수 있습니다."
 
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"

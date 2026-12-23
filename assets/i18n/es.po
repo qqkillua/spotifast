@@ -2446,23 +2446,28 @@ msgstr "Abre su lista de dispositivos y elige:"
 
 #: src/ui/soloist.rs
 msgid "Spotify refused the sign-in"
-msgstr ""
+msgstr "Spotify rechazó el inicio de sesión"
 
 #: src/ui/soloist.rs
 msgid ""
 "Create a new key on Spotify's Soloist page, signed in there with this same "
 "Premium account, then enter it here."
 msgstr ""
+"Crea una clave nueva en la página de Soloist de Spotify, con la sesión "
+"iniciada allí con esta misma cuenta Premium, e introdúcela aquí."
 
 #: src/ui/soloist.rs
 msgid "Soloist didn't sign in"
-msgstr ""
+msgstr "Soloist no inició sesión"
 
 #: src/ui/soloist.rs
 msgid ""
 "Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
 "app on your phone instead, on the same Wi-Fi. You only do this once."
 msgstr ""
+"Spotify llegó a él, pero el inicio de sesión no terminó. Elígelo en la "
+"aplicación de Spotify de tu teléfono, en la misma red Wi-Fi. Solo tienes que "
+"hacerlo una vez."
 
 #: src/ui/login.rs
 msgid ""
@@ -2470,6 +2475,9 @@ msgid ""
 "Spotifast keeps trying and opens by itself once Spotify resets it. Music "
 "already playing on Soloist or your phone keeps playing."
 msgstr ""
+"Spotify ha pausado tu Client ID: su cuota de Development Mode se ha agotado. "
+"Spotifast sigue intentándolo y se abre solo cuando Spotify la restablezca. "
+"La música que ya suena en Soloist o en tu teléfono sigue sonando."
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/login.rs
@@ -2478,21 +2486,29 @@ msgid ""
 "used up. Spotifast opens by itself then. Music already playing on Soloist or "
 "your phone keeps playing."
 msgstr ""
+"Spotify ha pausado tu Client ID hasta las {time} aproximadamente: su límite "
+"de solicitudes se ha agotado. Spotifast se abrirá solo entonces. La música "
+"que ya suena en Soloist o en tu teléfono sigue sonando."
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up until about {time}."
 msgstr ""
+"El límite de solicitudes de Spotify está agotado hasta las {time} "
+"aproximadamente."
 
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up."
-msgstr ""
+msgstr "El límite de solicitudes de Spotify está agotado."
 
 #: src/ui/mod.rs
 msgid ""
 "Saved playlists, songs on this computer and Soloist still work. Search, "
 "likes and other changes come back once Spotify resets it."
 msgstr ""
+"Las playlists guardadas, las canciones de este ordenador y Soloist siguen "
+"funcionando. La búsqueda, los me gusta y otros cambios vuelven cuando "
+"Spotify lo restablezca."
 
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"

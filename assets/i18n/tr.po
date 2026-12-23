@@ -2445,23 +2445,28 @@ msgstr "Cihaz listesini açın ve şunu seçin:"
 
 #: src/ui/soloist.rs
 msgid "Spotify refused the sign-in"
-msgstr ""
+msgstr "Spotify girişi reddetti"
 
 #: src/ui/soloist.rs
 msgid ""
 "Create a new key on Spotify's Soloist page, signed in there with this same "
 "Premium account, then enter it here."
 msgstr ""
+"Spotify'ın Soloist sayfasında bu aynı Premium hesabıyla oturum açıp yeni bir "
+"anahtar oluşturun, ardından buraya girin."
 
 #: src/ui/soloist.rs
 msgid "Soloist didn't sign in"
-msgstr ""
+msgstr "Soloist giriş yapamadı"
 
 #: src/ui/soloist.rs
 msgid ""
 "Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
 "app on your phone instead, on the same Wi-Fi. You only do this once."
 msgstr ""
+"Spotify ona ulaştı ama giriş tamamlanmadı. Bunun yerine aynı Wi-Fi ağındaki "
+"telefonunuzda Spotify uygulamasından seçin. Bunu yalnızca bir kez "
+"yaparsınız."
 
 #: src/ui/login.rs
 msgid ""
@@ -2469,6 +2474,9 @@ msgid ""
 "Spotifast keeps trying and opens by itself once Spotify resets it. Music "
 "already playing on Soloist or your phone keeps playing."
 msgstr ""
+"Spotify, Client ID'nizi duraklattı: Development Mode kotası doldu. Spotifast "
+"denemeye devam eder ve Spotify kotayı sıfırladığında kendiliğinden açılır. "
+"Soloist'te veya telefonunuzda zaten çalan müzik çalmaya devam eder."
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/login.rs
@@ -2477,21 +2485,27 @@ msgid ""
 "used up. Spotifast opens by itself then. Music already playing on Soloist or "
 "your phone keeps playing."
 msgstr ""
+"Spotify, Client ID'nizi yaklaşık {time} saatine kadar duraklattı: istek "
+"sınırı doldu. Spotifast o zaman kendiliğinden açılır. Soloist'te veya "
+"telefonunuzda zaten çalan müzik çalmaya devam eder."
 
 #. Translators: {time} is a time of day, such as 16:04.
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up until about {time}."
-msgstr ""
+msgstr "Spotify'ın istek sınırı yaklaşık {time} saatine kadar dolu."
 
 #: src/ui/mod.rs
 msgid "Spotify's request limit is used up."
-msgstr ""
+msgstr "Spotify'ın istek sınırı doldu."
 
 #: src/ui/mod.rs
 msgid ""
 "Saved playlists, songs on this computer and Soloist still work. Search, "
 "likes and other changes come back once Spotify resets it."
 msgstr ""
+"Kayıtlı çalma listeleri, bu bilgisayardaki şarkılar ve Soloist çalışmaya "
+"devam eder. Arama, beğeniler ve diğer değişiklikler Spotify sınırı "
+"sıfırladığında geri gelir."
 
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
