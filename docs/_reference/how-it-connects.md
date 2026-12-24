@@ -170,7 +170,9 @@ seconds, every 20 while this computer's player is active, every 30 while the
 window cannot be seen and nothing plays, every 4 while the window is visible
 for ten seconds after a command or a switch to another device, once more
 just after a song on another device should end, and as soon as this computer's
-player stops. See
+player stops. While playback on this computer is connected, Spotify pushes
+those changes instead, and the regular check runs every five minutes. Soloist
+on this computer answers for itself while it plays, at no cost. See
 [Make It Even Faster](/make-it-even-faster/#api-rate-limits).
 
 Since 0.8.0, a search runs as two requests when a
@@ -744,8 +746,9 @@ computer is the active device both before and after. A seek on another
 device counts as a change: the song is more than two seconds from where the
 push before put it by then. The position updates Spotify sends as a song
 plays on cause no request. Polls caused by pushes are at least a second
-apart. The regular poll continues unchanged as a fallback, and without
-playback enabled there is no session and nothing is pushed.
+apart. The regular poll continues every five minutes as a fallback. Without
+playback enabled there is no session, nothing is pushed, and it keeps its
+usual pace.
 
 Local playback has one output on every platform, fastframe-audio: CoreAudio on
 macOS, WASAPI on Windows, and on Linux PipeWire when it is running, otherwise a

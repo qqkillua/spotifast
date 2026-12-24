@@ -160,8 +160,9 @@ your Client ID has used up the allowance Spotify gives it. Requests with it
 fail until Spotify resets it, so try again later. Spotifast shows the time
 Spotify names for that and asks nothing more until then.
 
-Once this version has seen Spotify confirm your account, Spotifast opens without
-asking again while the allowance is used up. Playlists it has saved, songs on
+While the allowance is used up, Spotifast opens as the account Spotify last
+confirmed, or as the one you enabled playback on this computer with. Without
+either it waits on the sign-in screen. Playlists it has saved, songs on
 this computer and Soloist keep working. Soloist then starts one thing at a
 time: a whole playlist or album, or a single song without the rest of its
 list. Search, likes and other changes come back with the allowance.

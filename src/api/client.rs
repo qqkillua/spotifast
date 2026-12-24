@@ -313,7 +313,7 @@ fn unix_now() -> i64 {
 }
 
 /// How many requests go out between two counts in the log.
-const COUNTS_LOGGED_EVERY: u64 = 250;
+const COUNTS_LOGGED_EVERY: u64 = 50;
 
 /// Live view of the client's traffic, shared with the interface so it can
 /// show that the app is talking to Spotify rather than being slow itself.
@@ -393,9 +393,16 @@ impl NetActivity {
         let mut sent = self.sent.lock().unwrap_or_else(|lock| lock.into_inner());
         *sent.entry(family.to_owned()).or_default() += 1;
         let total: u64 = sent.values().sum();
+        drop(sent);
         if total.is_multiple_of(COUNTS_LOGGED_EVERY) {
-            log::info!("Spotify requests since start: {total} {sent:?}");
+            self.log_counts();
         }
+    }
+
+    fn log_counts(&self) {
+        let sent = self.sent.lock().unwrap_or_else(|lock| lock.into_inner());
+        let total: u64 = sent.values().sum();
+        log::info!("Spotify requests since start: {total} {sent:?}");
     }
 
     /// Requests have been in flight continuously for at least `for_at_least`.
@@ -601,6 +608,7 @@ impl ApiClient {
             known: wait.is_some(),
         });
         log::warn!("Spotify's Development Mode quota for {family} is used up; waiting {seconds} s");
+        self.activity.log_counts();
     }
 
     async fn wait_for_cooldown(&self) {

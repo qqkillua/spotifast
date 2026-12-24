@@ -41,10 +41,16 @@ const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
 /// With nobody able to see the window and nothing playing anywhere.
 const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(30);
+/// While the playback session is connected. Spotify pushes every change of
+/// another device to it, and a push polls at once, so asking on top of that
+/// only guards against a push that got lost.
+const REMOTE_POLL_PUSHED: Duration = Duration::from_secs(300);
 const REMOTE_FRESH: Duration = Duration::from_secs(60);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
+/// How often to look for a Soloist that did not turn up while it started.
+const DEVICES_AWAITED: Duration = Duration::from_secs(60);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 /// Spotify's search answers offsets up to 1000 and no further.
 const MAX_SEARCH_OFFSET: u32 = 1000;
@@ -361,7 +367,7 @@ pub(crate) struct Segment {
 /// How old Liked Songs may be when its page opens before Spotify is asked
 /// again, in seconds, and how often it is asked while the page stays open.
 const LIKED_OPEN_FRESH: i64 = 20;
-const LIKED_OPEN_POLL: Duration = Duration::from_secs(120);
+const LIKED_OPEN_POLL: Duration = Duration::from_secs(600);
 /// How few songs may be left in a plan, or loaded after the song playing,
 /// before more of the playlist is read.
 const SONGS_AHEAD: usize = 50;
@@ -888,6 +894,9 @@ pub struct App {
     /// When Spotify pushed a change to another device that no poll since
     /// has asked about.
     remote_pushed_at: Option<Instant>,
+    /// Something here changed the playback of a device: the next poll does
+    /// not wait for `REMOTE_POLL_PUSHED`.
+    remote_poll_soon: bool,
     pub seek_preview: Option<f32>,
     pub volume_preview: Option<f32>,
     /// The main window's size, position and maximized state: from the
@@ -1653,6 +1662,7 @@ impl App {
             pending_transfer_to: None,
             remote_recheck_at: None,
             remote_pushed_at: None,
+            remote_poll_soon: false,
             seek_preview: None,
             volume_preview: None,
             window_geometry: fastframe_shell::window::Geometry {
@@ -2194,9 +2204,19 @@ impl App {
     }
 
     fn remote_fresh(&self) -> Option<&RemoteSnapshot> {
+        let mut lasts = REMOTE_FRESH;
+        if self.pushes_arrive() {
+            lasts += REMOTE_POLL_PUSHED;
+        }
         self.remote
             .as_ref()
-            .filter(|remote| remote.received_at.elapsed() < REMOTE_FRESH)
+            .filter(|remote| remote.received_at.elapsed() < lasts)
+    }
+
+    /// Whether Spotify tells this computer's playback session of changes on
+    /// other devices.
+    fn pushes_arrive(&self) -> bool {
+        self.local_ready && self.local.connected
     }
 
     /// Playback on another device, playing or holding a song to resume. The
@@ -4481,6 +4501,8 @@ impl App {
             self.on_now_playing_changed();
         }
         if reconnected {
+            // Nothing was pushed while the session was away.
+            self.poll_remote_soon();
             self.replay_queued_play();
             // Retry names requested before the session connected.
             let unresolved: Vec<String> = self
@@ -5197,8 +5219,10 @@ impl App {
             let awaited = self.soloist_device_awaited();
             let fresh = if self.soloist_device_retry_soon() {
                 SOLOIST_DEVICE_RETRY
-            } else {
+            } else if self.show_devices {
                 DEVICES_FRESH
+            } else {
+                DEVICES_AWAITED
             };
             if (self.show_devices || awaited)
                 && !self.devices_loading
@@ -8041,6 +8065,7 @@ impl App {
         // This read covers every push received before it starts. A push
         // arriving while it is pending remains for a follow-up.
         self.remote_pushed_at = None;
+        self.remote_poll_soon = false;
         self.remote_poll_pending = true;
         self.remote_polled_at = Instant::now();
         self.remote_poll_seq += 1;
@@ -10842,6 +10867,7 @@ impl App {
     /// counts back from the longest one, so a window hidden meanwhile does
     /// not put a follow-up poll off.
     fn poll_remote_soon(&mut self) {
+        self.remote_poll_soon = true;
         self.remote_polled_at = Instant::now() - REMOTE_POLL_UNSEEN + Duration::from_millis(700);
     }
 
@@ -17429,17 +17455,32 @@ impl App {
 
     /// The regular gap between playback polls: never shorter than
     /// `REMOTE_POLL_MIN`, except within `REMOTE_COMMAND_WINDOW` of a command
-    /// or a switch to another device.
+    /// or a switch to another device, and `REMOTE_POLL_PUSHED` while pushes
+    /// make most of them needless.
     fn regular_poll_interval(&self) -> Duration {
         let floor = if self
             .remote_command_at
             .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
         {
             Duration::ZERO
+        } else if self.pushes_arrive() && !self.remote_poll_soon && !self.soloist_answers_polls() {
+            REMOTE_POLL_PUSHED
         } else {
             REMOTE_POLL_MIN
         };
         self.connected_repaint_interval().max(floor)
+    }
+
+    /// While Soloist here plays, it answers polls itself and Spotify is not
+    /// asked.
+    fn soloist_answers_polls(&self) -> bool {
+        self.soloist_device_id.is_some()
+            && self.remote.as_ref().is_some_and(|remote| {
+                let device = remote.state.device.as_ref();
+                remote.state.is_playing
+                    && device.and_then(|device| device.id.as_ref())
+                        == self.soloist_device_id.as_ref()
+            })
     }
 
     /// How long after the last playback poll the next one is due, and
@@ -33611,6 +33652,51 @@ mod tests {
         });
         app.local.playback = Playback::Paused;
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_IDLE, false));
+    }
+
+    /// Every regular poll spends the quota, and with the playback session
+    /// connected Spotify pushes what they would find: an evening of local
+    /// files asked 180 times an hour for nothing.
+    #[test]
+    fn a_connected_playback_session_polls_every_five_minutes() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.local_ready = true;
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:local:::Song:200".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_PUSHED, false));
+
+        // What is known of a device lasts until the next poll.
+        app.local = LocalState {
+            connected: true,
+            ..Default::default()
+        };
+        let mut remote = run_state(false, Some(1_000));
+        remote.received_at = Instant::now() - Duration::from_secs(200);
+        app.remote = Some(remote);
+        assert!(app.remote_fresh().is_some());
+        app.local.connected = false;
+        assert!(app.remote_fresh().is_none());
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
+        app.local.connected = true;
+
+        // A poll asked for soon does not wait, and only once.
+        app.poll_remote_soon();
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
+        app.poll_remote(false);
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_PUSHED, false));
+
+        // Soloist answers for itself while it plays, at no cost.
+        app.soloist_device_id = Some("soloist".into());
+        app.remote = Some(run_state(true, None));
+        assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
+        app.backend.shutdown();
     }
 
     /// A command or switch another device accepted keeps the usual pace for a

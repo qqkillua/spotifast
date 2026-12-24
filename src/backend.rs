@@ -858,7 +858,7 @@ pub enum Command {
     WebRemembered {
         source: ApiSource,
         token: Box<crate::auth::StoredToken>,
-        user: Box<User>,
+        user: Option<Box<User>>,
         lease: CredentialLease,
         attempt: u64,
     },
@@ -2783,7 +2783,7 @@ impl Worker {
                     attempt,
                 } => {
                     if lease.current() {
-                        self.on_web_remembered(source, *token, *user);
+                        self.on_web_remembered(source, *token, user.map(|user| *user));
                     } else if self.authorization_attempt == attempt {
                         self.finish_authorization(source);
                     }
@@ -3338,7 +3338,6 @@ impl Worker {
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(2);
             let mut quota_told = false;
-            let mut remembered = remembered;
             let error = loop {
                 if !lease.current() {
                     let _ = commands.send(Command::SignInEnded { source, attempt });
@@ -3367,15 +3366,17 @@ impl Worker {
                         }
                         if quota && news {
                             let _ = events.send(Event::SignInQuotaExhausted);
-                            if let Some(user) = remembered.take() {
-                                let _ = commands.send(Command::WebRemembered {
-                                    source,
-                                    token: Box::new(token.clone()),
-                                    user: Box::new(user),
-                                    lease: lease.clone(),
-                                    attempt,
-                                });
-                            }
+                        }
+                        // Asked each time until the app is open: the saved
+                        // playback sign-in may still be on its way.
+                        if quota && source == ApiSource::Personal {
+                            let _ = commands.send(Command::WebRemembered {
+                                source,
+                                token: Box::new(token.clone()),
+                                user: remembered.clone().map(Box::new),
+                                lease: lease.clone(),
+                                attempt,
+                            });
                         }
                         tokio::time::sleep(wait).await;
                         wait = (wait * 2).min(Duration::from_secs(60));
@@ -3470,18 +3471,30 @@ impl Worker {
         self.emit(Event::Error(message));
     }
 
-    /// Opens the app as the account this grant was last seen to belong to.
-    /// Spotify is asked again once it answers, by `on_web_verified`.
+    /// Opens the app as the account this grant was last seen to belong to,
+    /// or, when Spotify never told this computer, the one its saved playback
+    /// sign-in names. Spotify is asked again once it answers, by
+    /// `on_web_verified`.
     fn on_web_remembered(
         &mut self,
         source: ApiSource,
         token: crate::auth::StoredToken,
-        user: User,
+        user: Option<User>,
     ) {
         if !matches!(self.api.state(source), SessionState::Authorizing) {
             return;
         }
-        log::info!("Opening with the last verified account while Spotify's quota is used up");
+        let playback = || {
+            let id = self.playback_grant.as_ref()?.username.clone()?;
+            (!id.is_empty()).then(|| User {
+                id,
+                ..User::default()
+            })
+        };
+        let Some(user) = user.or_else(playback) else {
+            return;
+        };
+        log::info!("Opening with the last known account while Spotify's quota is used up");
         self.open_account(source, token, user);
         self.opened_from_memory = matches!(self.api.state(source), SessionState::Ready { .. });
     }
@@ -9843,6 +9856,52 @@ mod authorization_tests {
         );
     }
 
+    /// The first start of a version that remembers the account may already
+    /// find the quota used up. Local files need no more than the playback
+    /// sign-in saved on this computer, and that names the account.
+    #[test]
+    fn a_used_up_quota_opens_the_account_of_the_saved_playback_sign_in() {
+        let token = || crate::auth::StoredToken {
+            client_id: "personal".into(),
+            ..Default::default()
+        };
+        let (runtime, mut worker, _events) = worker("quota-first-start");
+        let _entered = runtime.enter();
+        worker.web_client_id = Some("personal".into());
+        worker
+            .api
+            .set_state(ApiSource::Personal, SessionState::Authorizing);
+        worker.on_web_remembered(ApiSource::Personal, token(), None);
+        assert!(!worker.signed_in, "nothing names an account yet");
+
+        worker.playback_grant = playback_credentials(Some(AccountId::new("alice")), "dummy".into());
+        worker.on_web_remembered(ApiSource::Personal, token(), None);
+        assert!(worker.signed_in && worker.opened_from_memory);
+        assert_eq!(worker.api.account(), Some(AccountId::new("alice")));
+        assert_eq!(worker.premium, None);
+        let saved = worker.dirs.verified_account_file();
+        assert!(!saved.exists(), "Spotify has not confirmed it");
+
+        // Later asks change nothing, and Spotify's own answer is kept.
+        worker.on_web_remembered(ApiSource::Personal, token(), None);
+        assert!(worker.opened_from_memory);
+        verify_token(&mut worker, token(), "alice");
+        assert!(worker.signed_in && !worker.opened_from_memory);
+        assert!(saved.exists());
+    }
+
+    fn verify_token(worker: &mut Worker, token: crate::auth::StoredToken, account: &str) {
+        worker.on_web_verified(
+            ApiSource::Personal,
+            token,
+            User {
+                id: account.into(),
+                product: Some("premium".into()),
+                ..Default::default()
+            },
+        );
+    }
+
     /// While the quota is used up Spotify will not say whose grant this is.
     /// The account it named last opens the app, and Spotify's own answer
     /// settles it later.
@@ -9872,7 +9931,7 @@ mod authorization_tests {
             .api
             .set_state(ApiSource::Personal, SessionState::Authorizing);
         let _ = events.try_iter().count();
-        worker.on_web_remembered(ApiSource::Personal, token(), load("personal").unwrap());
+        worker.on_web_remembered(ApiSource::Personal, token(), load("personal"));
         assert!(worker.signed_in && worker.opened_from_memory);
         assert_eq!(worker.api.account(), Some(AccountId::new("alice")));
         assert!(
